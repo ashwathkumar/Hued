@@ -1,7 +1,7 @@
-package com.example.colormatch.repository
+package com.example.hued.repository
 
 import android.content.Context
-import com.example.colormatch.models.ColorEntry
+import com.example.hued.models.ColorEntry
 import kotlinx.serialization.json.Json
 import java.io.InputStreamReader
 

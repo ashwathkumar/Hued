@@ -1,4 +1,4 @@
-package com.example.colormatch.ui.screens
+package com.example.hued.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,9 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.colormatch.models.ColorEntry
-import com.example.colormatch.utils.ColourTheory
-import com.example.colormatch.viewmodel.MatchState
+import com.example.hued.models.ColorEntry
+import com.example.hued.utils.ColourTheory
+import com.example.hued.viewmodel.MatchState
 
 import androidx.activity.compose.BackHandler
 

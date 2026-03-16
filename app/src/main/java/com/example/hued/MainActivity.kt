@@ -1,4 +1,4 @@
-package com.example.colormatch
+package com.example.hued
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -10,14 +10,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.example.colormatch.repository.ColorRepository
-import com.example.colormatch.ui.screens.CameraScreen
-import com.example.colormatch.ui.screens.ColorPickerScreen
-import com.example.colormatch.ui.screens.LandingScreen
-import com.example.colormatch.ui.screens.ResultScreen
-import com.example.colormatch.ui.theme.ColorMatchTheme
-import com.example.colormatch.viewmodel.ColorMatchViewModel
-import com.example.colormatch.viewmodel.MatchState
+import com.example.hued.repository.ColorRepository
+import com.example.hued.ui.screens.CameraScreen
+import com.example.hued.ui.screens.ColorPickerScreen
+import com.example.hued.ui.screens.LandingScreen
+import com.example.hued.ui.screens.ResultScreen
+import com.example.hued.ui.theme.HuedTheme
+import com.example.hued.viewmodel.HuedViewModel
+import com.example.hued.viewmodel.MatchState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,9 +28,9 @@ class MainActivity : ComponentActivity() {
         ColorRepository.initialize(applicationContext)
         
         setContent {
-            ColorMatchTheme {
+            HuedTheme {
                 val navController = rememberNavController()
-                val viewModel: ColorMatchViewModel = viewModel()
+                val viewModel: HuedViewModel = viewModel()
                 val uiState by viewModel.uiState.collectAsState()
                 
                 NavHost(navController = navController, startDestination = "landing") {

@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.colormatch"
+    namespace = "com.example.hued"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -13,7 +13,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.colormatch"
+        applicationId = "com.example.hued"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

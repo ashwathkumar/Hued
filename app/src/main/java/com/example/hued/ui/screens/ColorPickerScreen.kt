@@ -1,4 +1,4 @@
-package com.example.colormatch.ui.screens
+package com.example.hued.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background

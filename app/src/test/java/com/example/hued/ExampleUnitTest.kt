@@ -1,4 +1,4 @@
-package com.example.colormatch
+package com.example.hued
 
 import org.junit.Test
 

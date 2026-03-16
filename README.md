@@ -1,6 +1,6 @@
-# ColorMatch: "Color the right way!"
+# Hued: "Color the right way!"
 
-ColorMatch is a modern Android application designed to help users intelligently match colors and build cohesive outfit palettes referencing the historic Sanzo Wada color dictionary and color theory.
+Hued is a modern Android application designed to help users intelligently match colors and build cohesive outfit palettes referencing the historic Sanzo Wada color dictionary and color theory.
 
 ## Features
 

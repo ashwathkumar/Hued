@@ -1,4 +1,4 @@
-package com.example.colormatch.viewmodel
+package com.example.hued.viewmodel
 
 import android.graphics.Bitmap
 import android.util.Log
@@ -6,9 +6,9 @@ import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.palette.graphics.Palette
-import com.example.colormatch.models.ColorEntry
-import com.example.colormatch.repository.ColorRepository
-import com.example.colormatch.utils.ColourTheory
+import com.example.hued.models.ColorEntry
+import com.example.hued.repository.ColorRepository
+import com.example.hued.utils.ColourTheory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +30,7 @@ sealed class MatchState {
     data class Error(val message: String) : MatchState()
 }
 
-class ColorMatchViewModel : ViewModel() {
+class HuedViewModel : ViewModel() {
     private val _uiState = MutableStateFlow<MatchState>(MatchState.CameraPreview)
     val uiState: StateFlow<MatchState> = _uiState.asStateFlow()
 
@@ -39,7 +39,7 @@ class ColorMatchViewModel : ViewModel() {
     }
 
     fun processManualColor(color: androidx.compose.ui.graphics.Color) {
-        Log.d("ColorMatchViewModel", "processManualColor started - Status updated to Processing")
+        Log.d("HuedViewModel", "processManualColor started - Status updated to Processing")
         _uiState.value = MatchState.Processing
         
         viewModelScope.launch(Dispatchers.Default) {
@@ -52,10 +52,10 @@ class ColorMatchViewModel : ViewModel() {
                     color.blue
                 )
                 
-                Log.d("ColorMatchViewModel", "Manual Target RGB: $argb")
+                Log.d("HuedViewModel", "Manual Target RGB: $argb")
                 matchExtractedColorFlow(argb)
             } catch (e: Exception) {
-                Log.e("ColorMatchViewModel", "Error inside manual processing block", e)
+                Log.e("HuedViewModel", "Error inside manual processing block", e)
                 withContext(Dispatchers.Main) {
                     _uiState.value = MatchState.Error("Error processing manual color: ${e.message}")
                 }
@@ -64,20 +64,20 @@ class ColorMatchViewModel : ViewModel() {
     }
 
     fun processCapture(bitmap: Bitmap) {
-        Log.d("ColorMatchViewModel", "processCapture started - Status updated to Processing")
+        Log.d("HuedViewModel", "processCapture started - Status updated to Processing")
         _uiState.value = MatchState.Processing
         
         viewModelScope.launch(Dispatchers.Default) {
             try {
-                Log.d("ColorMatchViewModel", "Extracting dominant color...")
+                Log.d("HuedViewModel", "Extracting dominant color...")
                 // Determine the target color
                 val targetColorRgb = extractDominantColor(bitmap)
-                Log.d("ColorMatchViewModel", "Extracted Target RGB: $targetColorRgb")
+                Log.d("HuedViewModel", "Extracted Target RGB: $targetColorRgb")
                 
                 matchExtractedColorFlow(targetColorRgb)
                 
             } catch (e: Exception) {
-                Log.e("ColorMatchViewModel", "Error inside processing block", e)
+                Log.e("HuedViewModel", "Error inside processing block", e)
                 withContext(Dispatchers.Main) {
                     _uiState.value = MatchState.Error("Error processing image: ${e.message}")
                 }
@@ -93,11 +93,11 @@ class ColorMatchViewModel : ViewModel() {
         ColorUtils.colorToLAB(targetColorRgb, labResult)
         
         // Find closest
-        Log.d("ColorMatchViewModel", "Finding closest dictionary match...")
+        Log.d("HuedViewModel", "Finding closest dictionary match...")
         val closestColor = ColorRepository.findClosestColor(labResult)
         
         if (closestColor != null) {
-            Log.d("ColorMatchViewModel", "Match Found! Name: ${closestColor.name}")
+            Log.d("HuedViewModel", "Match Found! Name: ${closestColor.name}")
             // Convert Euclidean Distance to a Percentage Match
             val dl = closestColor.lab[0] - labResult[0]
             val da = closestColor.lab[1] - labResult[1]
@@ -117,7 +117,7 @@ class ColorMatchViewModel : ViewModel() {
             val b = android.graphics.Color.blue(targetColorRgb)
             val theoryPalettes = ColourTheory.suggest(r, g, b)
 
-            Log.d("ColorMatchViewModel", "Found ${palettes.size} combinations.")
+            Log.d("HuedViewModel", "Found ${palettes.size} combinations.")
             _uiState.value = MatchState.ResultRetrieved(
                 matchedColor = closestColor,
                 targetColorRgb = targetColorRgb,
@@ -126,7 +126,7 @@ class ColorMatchViewModel : ViewModel() {
                 colorTheoryPalettes = theoryPalettes
             )
         } else {
-            Log.e("ColorMatchViewModel", "Fatal error: Closest color returned Null")
+            Log.e("HuedViewModel", "Fatal error: Closest color returned Null")
             withContext(Dispatchers.Main) {
                 _uiState.value = MatchState.Error("Failed to find a matching color in the database.")
             }
@@ -181,7 +181,7 @@ class ColorMatchViewModel : ViewModel() {
         // Return the exact most frequent pixel from the target bucket
         val dominantRgb = colorCounts.maxByOrNull { it.value }?.key ?: maxBucket.first()
         
-        Log.d("ColorMatchViewModel", "LAB Histogram dominant RGB: $dominantRgb from bucket of size ${maxBucket.size}")
+        Log.d("HuedViewModel", "LAB Histogram dominant RGB: $dominantRgb from bucket of size ${maxBucket.size}")
         return dominantRgb
     }
 }

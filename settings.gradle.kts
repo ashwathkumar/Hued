@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ColorMatch"
+rootProject.name = "Hued"
 include(":app")

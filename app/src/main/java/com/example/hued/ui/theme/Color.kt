@@ -1,4 +1,4 @@
-package com.example.colormatch.ui.theme
+package com.example.hued.ui.theme
 
 import androidx.compose.ui.graphics.Color
 

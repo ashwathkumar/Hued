@@ -1,4 +1,4 @@
-package com.example.colormatch.utils
+package com.example.hued.utils
 
 object ColourTheory {
 

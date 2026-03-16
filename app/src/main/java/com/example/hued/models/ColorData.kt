@@ -1,4 +1,4 @@
-package com.example.colormatch.models
+package com.example.hued.models
 
 import kotlinx.serialization.Serializable
 
