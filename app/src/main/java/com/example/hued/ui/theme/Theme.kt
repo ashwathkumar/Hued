@@ -1,58 +1,84 @@
 package com.example.hued.ui.theme
 
-import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+/**
+ * Note there is no dynamic colour here, on purpose.
+ *
+ * Material You would tint every surface from the user's wallpaper, which is exactly the wrong
+ * thing for an app whose output is a colour judgement: the surrounding hue shifts how the swatch
+ * beside it is read. The scheme is fixed and neutral in both light and dark.
+ */
+
+private val LightScheme = lightColorScheme(
+    primary = AccentLight,
+    onPrimary = Color.White,
+    primaryContainer = AccentContainerLight,
+    onPrimaryContainer = InkLight,
+    secondary = InkMutedLight,
+    onSecondary = Color.White,
+    secondaryContainer = SurfaceVariantLight,
+    onSecondaryContainer = InkLight,
+    tertiary = InkMutedLight,
+    onTertiary = Color.White,
+    background = BackgroundLight,
+    onBackground = InkLight,
+    surface = SurfaceLight,
+    onSurface = InkLight,
+    surfaceVariant = SurfaceVariantLight,
+    onSurfaceVariant = InkMutedLight,
+    outline = OutlineLight,
+    outlineVariant = OutlineVariantLight,
+    error = ErrorLight,
+    onError = Color.White,
+    errorContainer = ErrorContainerLight,
+    onErrorContainer = OnErrorContainerLight,
+    inverseSurface = Color(0xFF2E2E2E),
+    inverseOnSurface = Color(0xFFF2F2F2),
+    scrim = Color.Black,
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+private val DarkScheme = darkColorScheme(
+    primary = AccentDark,
+    onPrimary = Color(0xFF1A1A1A),
+    primaryContainer = AccentContainerDark,
+    onPrimaryContainer = InkDark,
+    secondary = InkMutedDark,
+    onSecondary = Color(0xFF1A1A1A),
+    secondaryContainer = SurfaceVariantDark,
+    onSecondaryContainer = InkDark,
+    tertiary = InkMutedDark,
+    onTertiary = Color(0xFF1A1A1A),
+    background = BackgroundDark,
+    onBackground = InkDark,
+    surface = SurfaceDark,
+    onSurface = InkDark,
+    surfaceVariant = SurfaceVariantDark,
+    onSurfaceVariant = InkMutedDark,
+    outline = OutlineDark,
+    outlineVariant = OutlineVariantDark,
+    error = ErrorDark,
+    onError = Color(0xFF601410),
+    errorContainer = ErrorContainerDark,
+    onErrorContainer = OnErrorContainerDark,
+    inverseSurface = Color(0xFFE6E6E6),
+    inverseOnSurface = Color(0xFF1F1F1F),
+    scrim = Color.Black,
 )
 
 @Composable
 fun HuedTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (darkTheme) DarkScheme else LightScheme,
         typography = Typography,
-        content = content
+        content = content,
     )
 }

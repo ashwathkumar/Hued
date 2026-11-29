@@ -1,152 +1,137 @@
 package com.example.hued.utils
 
+/**
+ * Classic colour-wheel relationships, computed in HSL.
+ *
+ * Every swatch carries both a plain-English [TheoryColour.name] and the geometric
+ * [TheoryColour.role] it plays, so the UI can lead with the useful one and keep the precise one
+ * for anybody who wants it.
+ */
 object ColourTheory {
 
+    /** Below this saturation the wheel stops meaning much; the UI says so. */
+    const val NEUTRAL_SATURATION = 0.1f
+
     data class TheoryColour(
-        val label: String,   // e.g. "Complement", "+30°", "Shade"
-        val hsl: FloatArray, // the computed HSL
-        val rgb: Triple<Int, Int, Int>
+        /** Plain-English name, e.g. "Deep teal". */
+        val name: String,
+        /** The relationship this swatch plays, e.g. "Complement" or "Analogous +30°". */
+        val role: String,
+        val hue: Float,
+        val saturation: Float,
+        val lightness: Float,
+        val argb: Int,
     )
 
     data class TheoryResult(
         val type: String,
         val description: String,
-        val colours: List<TheoryColour>
+        val colours: List<TheoryColour>,
     )
 
-    fun suggest(r: Int, g: Int, b: Int): List<TheoryResult> {
-        val hsl = rgbToHsl(r, g, b)
-        val h = hsl[0]
-        val s = hsl[1]
-        val l = hsl[2]
+    fun suggest(color: Int): List<TheoryResult> {
+        val hsl = ColorMath.rgbToHsl(color)
+        return suggest(hsl[0], hsl[1], hsl[2])
+    }
 
-        return listOf(
-            monochromatic(h, s, l),
-            analogous(h, s, l),
-            complementary(h, s, l),
-            splitComplementary(h, s, l),
-            triadic(h, s, l)
+    fun suggest(h: Float, s: Float, l: Float): List<TheoryResult> = listOf(
+        monochromatic(h, s, l),
+        analogous(h, s, l),
+        complementary(h, s, l),
+        splitComplementary(h, s, l),
+        triadic(h, s, l),
+    )
+
+    // ------------------------------------------------------------------ relationships
+
+    private fun swatch(role: String, h: Float, s: Float, l: Float): TheoryColour {
+        val hue = ColorMath.wrapHue(h)
+        val sat = s.coerceIn(0f, 1f)
+        val light = l.coerceIn(0.05f, 0.95f)
+        return TheoryColour(
+            name = ColorNaming.describe(hue, sat, light),
+            role = role,
+            hue = hue,
+            saturation = sat,
+            lightness = light,
+            argb = ColorMath.hslToRgb(hue, sat, light),
         )
     }
 
-    // -----------------------------------------------------------------------
-    // Relationships
-    // -----------------------------------------------------------------------
+    private fun monochromatic(h: Float, s: Float, l: Float) = TheoryResult(
+        type = "Monochromatic",
+        description = "Shades and tints of the one colour. Cohesive, and it lengthens the line.",
+        colours = listOf(
+            swatch("Dark shade", h, s, l - 0.2f),
+            swatch("Shade", h, s, l - 0.1f),
+            swatch("Tint", h, s, l + 0.1f),
+            swatch("Light tint", h, s, l + 0.2f),
+        ),
+    )
 
-    private fun monochromatic(h: Float, s: Float, l: Float): TheoryResult {
-        // Keep hue and saturation, vary lightness at fixed steps
-        val variants = listOf(
-            TheoryColour("Dark shade",  floatArrayOf(h, s, (l - 0.2f).coerceIn(0.05f, 0.95f)), hslToRgb(h, s, (l - 0.2f).coerceIn(0.05f, 0.95f))),
-            TheoryColour("Shade",       floatArrayOf(h, s, (l - 0.1f).coerceIn(0.05f, 0.95f)), hslToRgb(h, s, (l - 0.1f).coerceIn(0.05f, 0.95f))),
-            TheoryColour("Tint",        floatArrayOf(h, s, (l + 0.1f).coerceIn(0.05f, 0.95f)), hslToRgb(h, s, (l + 0.1f).coerceIn(0.05f, 0.95f))),
-            TheoryColour("Light tint",  floatArrayOf(h, s, (l + 0.2f).coerceIn(0.05f, 0.95f)), hslToRgb(h, s, (l + 0.2f).coerceIn(0.05f, 0.95f)))
-        )
-        return TheoryResult(
-            type = "Monochromatic",
-            description = "Different shades and tints of the same colour. Cohesive and lengthening.",
-            colours = variants
-        )
-    }
-
-    private fun analogous(h: Float, s: Float, l: Float): TheoryResult {
-        val angles = listOf(-30f, -15f, +15f, +30f)
-        return TheoryResult(
-            type = "Analogous",
-            description = "Neighbours on the colour wheel. Visually cohesive and easy to wear together.",
-            colours = angles.map { offset ->
-                val nh = wrapHue(h + offset)
-                TheoryColour("${if (offset > 0) "+${offset.toInt()}" else offset.toInt()}°", floatArrayOf(nh, s, l), hslToRgb(nh, s, l))
-            }
-        )
-    }
+    private fun analogous(h: Float, s: Float, l: Float) = TheoryResult(
+        type = "Analogous",
+        description = "Neighbours on the wheel. Easy to wear together and hard to get wrong.",
+        colours = listOf(-30f, -15f, 15f, 30f).map { offset ->
+            swatch("Analogous ${signed(offset)}", h + offset, s, l)
+        },
+    )
 
     private fun complementary(h: Float, s: Float, l: Float): TheoryResult {
-        val nh = wrapHue(h + 180f)
+        val opposite = h + 180f
         val spread = (minOf(l, 1f - l) * 0.6f).coerceIn(0.08f, 0.20f)
-        val darkSpread = spread * 1.5f   // pull dark further down, leave others alone
-        val variants = listOf(
-            TheoryColour("Dark",  floatArrayOf(nh, s, (l - darkSpread).coerceIn(0.05f, 0.95f)), hslToRgb(nh, s, (l - darkSpread).coerceIn(0.05f, 0.95f))),
-            TheoryColour("Mid",   floatArrayOf(nh, s, l),                                   hslToRgb(nh, s, l)),
-            TheoryColour("Light", floatArrayOf(nh, s, (l + spread).coerceIn(0.05f, 0.95f)), hslToRgb(nh, s, (l + spread).coerceIn(0.05f, 0.95f)))
-        )
+        val darkSpread = spread * 1.5f
+        // Recentre before spreading. Starting from a near-black colour, every step down would
+        // otherwise clamp to the same floor and the three swatches would come out identical.
+        val mid = l.coerceIn(0.05f + darkSpread, 0.95f - spread)
         return TheoryResult(
             type = "Complementary",
-            description = "Opposite on the colour wheel. Makes each colour pop — keep one dominant, one as an accent.",
-            colours = variants
+            description = "Straight across the wheel. Maximum pop — keep one dominant and the other an accent.",
+            colours = listOf(
+                swatch("Complement, dark", opposite, s, mid - darkSpread),
+                swatch("Complement", opposite, s, mid),
+                swatch("Complement, light", opposite, s, mid + spread),
+            ),
         )
     }
 
-    private fun splitComplementary(h: Float, s: Float, l: Float): TheoryResult {
-        val angles = listOf(150f, 210f)
-        val colours = angles.flatMap { offset ->
-            val nh = wrapHue(h + offset)
-            val lDark = (l - 0.25f).coerceIn(0.05f, 0.95f)
+    private fun splitComplementary(h: Float, s: Float, l: Float) = TheoryResult(
+        type = "Split complementary",
+        description = "Either side of the complement. Nearly the same contrast, with more to play with.",
+        colours = listOf(-150f, 150f).flatMap { offset ->
+            val (base, dark) = withDarkCompanion(l)
             listOf(
-                TheoryColour("${offset.toInt()}°",       floatArrayOf(nh, s, l),      hslToRgb(nh, s, l)),
-                TheoryColour("${offset.toInt()}° dark",  floatArrayOf(nh, s, lDark),  hslToRgb(nh, s, lDark))
+                swatch("Split ${signed(offset)}", h + offset, s, base),
+                swatch("Split ${signed(offset)}, dark", h + offset, s, dark),
             )
-        }
-        return TheoryResult(
-            type = "Split Complementary",
-            description = "Either side of the complement. High contrast with more variety.",
-            colours = colours
-        )
-    }
+        },
+    )
 
-    private fun triadic(h: Float, s: Float, l: Float): TheoryResult {
-        val angles = listOf(120f, 240f)
-        val colours = angles.flatMap { offset ->
-            val nh = wrapHue(h + offset)
-            val lDark = (l - 0.25f).coerceIn(0.05f, 0.95f)
+    private fun triadic(h: Float, s: Float, l: Float) = TheoryResult(
+        type = "Triadic",
+        description = "Three points evenly spaced around the wheel. Bold — let one colour lead.",
+        colours = listOf(120f, 240f).flatMap { offset ->
+            val (base, dark) = withDarkCompanion(l)
             listOf(
-                TheoryColour("${offset.toInt()}°",       floatArrayOf(nh, s, l),      hslToRgb(nh, s, l)),
-                TheoryColour("${offset.toInt()}° dark",  floatArrayOf(nh, s, lDark),  hslToRgb(nh, s, lDark))
+                swatch("Triad ${signed(offset)}", h + offset, s, base),
+                swatch("Triad ${signed(offset)}, dark", h + offset, s, dark),
             )
-        }
-        return TheoryResult(
-            type = "Triadic",
-            description = "Three colours evenly spaced around the wheel. Bold and vibrant — let one colour lead.",
-            colours = colours
-        )
+        },
+    )
+
+    /**
+     * A lightness and a clearly darker companion, guaranteed to stay distinct.
+     *
+     * Lifts the base when the source is already dark, rather than letting both values clamp to
+     * the floor and produce two identical black squares.
+     */
+    private fun withDarkCompanion(l: Float, by: Float = 0.25f): Pair<Float, Float> {
+        val base = l.coerceIn(0.05f + by, 0.95f)
+        return base to (base - by)
     }
 
-    // -----------------------------------------------------------------------
-    // Colour space conversions
-    // -----------------------------------------------------------------------
-
-    fun rgbToHsl(r: Int, g: Int, b: Int): FloatArray {
-        val rf = r / 255f;  val gf = g / 255f;  val bf = b / 255f
-        val max = maxOf(rf, gf, bf);  val min = minOf(rf, gf, bf)
-        val delta = max - min
-        val l = (max + min) / 2f
-        val s = if (delta == 0f) 0f else delta / (1f - Math.abs(2f * l - 1f))
-        val h = when {
-            delta == 0f -> 0f
-            max == rf   -> 60f * (((gf - bf) / delta) % 6f)
-            max == gf   -> 60f * (((bf - rf) / delta) + 2f)
-            else        -> 60f * (((rf - gf) / delta) + 4f)
-        }
-        return floatArrayOf(wrapHue(h), s, l)
+    private fun signed(offset: Float): String {
+        val rounded = offset.toInt()
+        return if (rounded >= 0) "+$rounded°" else "$rounded°"
     }
-
-    fun hslToRgb(h: Float, s: Float, l: Float): Triple<Int, Int, Int> {
-        val c = (1f - Math.abs(2f * l - 1f)) * s
-        val x = c * (1f - Math.abs((h / 60f) % 2f - 1f))
-        val m = l - c / 2f
-        val (rf, gf, bf) = when {
-            h < 60f  -> Triple(c, x, 0f)
-            h < 120f -> Triple(x, c, 0f)
-            h < 180f -> Triple(0f, c, x)
-            h < 240f -> Triple(0f, x, c)
-            h < 300f -> Triple(x, 0f, c)
-            else     -> Triple(c, 0f, x)
-        }
-        return Triple(
-            ((rf + m) * 255f).toInt().coerceIn(0, 255),
-            ((gf + m) * 255f).toInt().coerceIn(0, 255),
-            ((bf + m) * 255f).toInt().coerceIn(0, 255)
-        )
-    }
-
-    private fun wrapHue(h: Float) = ((h % 360f) + 360f) % 360f
 }
