@@ -24,7 +24,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 on: shrinks and obfuscates. The keep rules kotlinx.serialization needs are in
+            // proguard-rules.pro, since the generated serializers are reached reflectively.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
