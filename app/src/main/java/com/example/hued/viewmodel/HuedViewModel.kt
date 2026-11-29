@@ -2,186 +2,218 @@ package com.example.hued.viewmodel
 
 import android.graphics.Bitmap
 import android.util.Log
-import androidx.core.graphics.ColorUtils
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
-import androidx.palette.graphics.Palette
-import com.example.hued.models.ColorEntry
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.hued.AppContainer
+import com.example.hued.WhiteBalanceStore
+import com.example.hued.repository.ColorMatch
 import com.example.hued.repository.ColorRepository
+import com.example.hued.repository.Palette
+import com.example.hued.utils.ColorMath
+import com.example.hued.utils.ColorSampler
 import com.example.hued.utils.ColourTheory
+import com.example.hued.utils.WhiteBalance
+import com.example.hued.utils.sampleCenterSquare
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.sqrt
 
-sealed class MatchState {
-    object CameraPreview : MatchState()
-    object Processing : MatchState()
-    data class ResultRetrieved(
-        val matchedColor: ColorEntry,
-        val targetColorRgb: Int,
-        val distance: Double,
-        val combinations: List<List<ColorEntry>>, // List of palettes, where each palette is a list of colors
-        val colorTheoryPalettes: List<ColourTheory.TheoryResult>
-    ) : MatchState()
-    data class Error(val message: String) : MatchState()
+private const val TAG = "HuedViewModel"
+
+/** Where the colour under examination came from. */
+enum class ColorSource { CAMERA, PICKER }
+
+/**
+ * What the result screen is showing.
+ *
+ * Every state is handled by the UI — there is no silent fall-through branch that would leave the
+ * user looking at a blank screen.
+ */
+sealed interface MatchState {
+    /** Nothing picked yet. Reachable after a reset, or on a cold restore with nothing saved. */
+    data object Idle : MatchState
+
+    data class Processing(val message: String) : MatchState
+
+    data class Ready(
+        /** The colour being matched, after any white-balance correction. */
+        val targetArgb: Int,
+        /** What the camera actually recorded, before correction. Equal to [targetArgb] when
+         *  uncorrected or picked by hand. */
+        val rawArgb: Int,
+        val source: ColorSource,
+        val match: ColorMatch,
+        val palettes: List<Palette>,
+        val theory: List<ColourTheory.TheoryResult>,
+        /** Null for hand-picked colours. */
+        val sample: ColorSampler.Sample?,
+        /** The calibration in force when this colour was captured, if any. */
+        val calibration: WhiteBalance.Calibration?,
+    ) : MatchState {
+        val wasColorCorrected: Boolean get() = targetArgb != rawArgb
+    }
+
+    data class Error(val message: String) : MatchState
 }
 
-class HuedViewModel : ViewModel() {
-    private val _uiState = MutableStateFlow<MatchState>(MatchState.CameraPreview)
+/** Outcome of a calibration attempt, for the camera screen to report. */
+sealed interface CalibrationOutcome {
+    data class Success(val calibration: WhiteBalance.Calibration) : CalibrationOutcome
+    data class Failed(val reason: WhiteBalance.Rejection) : CalibrationOutcome
+}
+
+class HuedViewModel(
+    private val repository: ColorRepository,
+    private val whiteBalanceStore: WhiteBalanceStore,
+    private val savedState: SavedStateHandle,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow<MatchState>(MatchState.Idle)
     val uiState: StateFlow<MatchState> = _uiState.asStateFlow()
 
-    fun resetToCamera() {
-        _uiState.value = MatchState.CameraPreview
+    val calibration: StateFlow<WhiteBalance.Calibration?> = whiteBalanceStore.calibration
+
+    init {
+        // Parse the dictionary before it is needed, so the first match is not waiting on IO.
+        viewModelScope.launch { repository.warmUp() }
+        restoreIfPossible()
     }
 
-    fun processManualColor(color: androidx.compose.ui.graphics.Color) {
-        Log.d("HuedViewModel", "processManualColor started - Status updated to Processing")
-        _uiState.value = MatchState.Processing
-        
-        viewModelScope.launch(Dispatchers.Default) {
-            try {
-                // The provided color has precise floating point ARGB, we convert it to Int RGB
-                val argb = android.graphics.Color.argb(
-                    color.alpha,
-                    color.red,
-                    color.green,
-                    color.blue
-                )
-                
-                Log.d("HuedViewModel", "Manual Target RGB: $argb")
-                matchExtractedColorFlow(argb)
-            } catch (e: Exception) {
-                Log.e("HuedViewModel", "Error inside manual processing block", e)
-                withContext(Dispatchers.Main) {
-                    _uiState.value = MatchState.Error("Error processing manual color: ${e.message}")
-                }
-            }
-        }
-    }
+    // ------------------------------------------------------------------ entry points
 
-    fun processCapture(bitmap: Bitmap) {
-        Log.d("HuedViewModel", "processCapture started - Status updated to Processing")
-        _uiState.value = MatchState.Processing
-        
-        viewModelScope.launch(Dispatchers.Default) {
-            try {
-                Log.d("HuedViewModel", "Extracting dominant color...")
-                // Determine the target color
-                val targetColorRgb = extractDominantColor(bitmap)
-                Log.d("HuedViewModel", "Extracted Target RGB: $targetColorRgb")
-                
-                matchExtractedColorFlow(targetColorRgb)
-                
+    fun processCapture(bitmap: Bitmap, region: Float = ColorSampler.DEFAULT_REGION) {
+        _uiState.value = MatchState.Processing("Reading the colour…")
+        viewModelScope.launch {
+            val sample = try {
+                withContext(Dispatchers.Default) { bitmap.sampleCenterSquare(region) }
             } catch (e: Exception) {
-                Log.e("HuedViewModel", "Error inside processing block", e)
-                withContext(Dispatchers.Main) {
-                    _uiState.value = MatchState.Error("Error processing image: ${e.message}")
-                }
+                Log.e(TAG, "Failed to sample the capture", e)
+                null
             } finally {
-                bitmap.recycle() // free memory
+                // The bitmap is ours now and nothing downstream displays it.
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
+
+            if (sample == null) {
+                _uiState.value = MatchState.Error("Could not read a colour from that photo.")
+                return@launch
+            }
+            val calibration = whiteBalanceStore.calibration.value
+            val corrected = calibration?.let { WhiteBalance.apply(it.matrix, sample.color) }
+                ?: sample.color
+            match(corrected, sample.color, ColorSource.CAMERA, sample, calibration)
         }
     }
 
-    private suspend fun matchExtractedColorFlow(targetColorRgb: Int) {
-        // Convert to LAB
-        val labResult = DoubleArray(3)
-        ColorUtils.colorToLAB(targetColorRgb, labResult)
-        
-        // Find closest
-        Log.d("HuedViewModel", "Finding closest dictionary match...")
-        val closestColor = ColorRepository.findClosestColor(labResult)
-        
-        if (closestColor != null) {
-            Log.d("HuedViewModel", "Match Found! Name: ${closestColor.name}")
-            // Convert Euclidean Distance to a Percentage Match
-            val dl = closestColor.lab[0] - labResult[0]
-            val da = closestColor.lab[1] - labResult[1]
-            val db = closestColor.lab[2] - labResult[2]
-            val rawDistance = sqrt(dl * dl + da * da + db * db)
-            val matchConfidencePercentage = (100.0 - rawDistance).coerceIn(0.0, 100.0)
+    /** A colour chosen by hand is already in sRGB; no white-balance correction applies. */
+    fun processPickedColor(argb: Int) {
+        _uiState.value = MatchState.Processing("Matching…")
+        viewModelScope.launch {
+            match(argb, argb, ColorSource.PICKER, sample = null, calibration = null)
+        }
+    }
 
-            // Find all combinations (palettes) that include this color
-            val allColors = ColorRepository.getAllColors()
-            
-            val palettes = closestColor.combinations.map { paletteId ->
-                allColors.filter { it.combinations.contains(paletteId) }
-            }.filter { it.isNotEmpty() }
+    fun reset() {
+        savedState.remove<Int>(KEY_TARGET)
+        savedState.remove<Int>(KEY_RAW)
+        savedState.remove<String>(KEY_SOURCE)
+        _uiState.value = MatchState.Idle
+    }
 
-            val r = android.graphics.Color.red(targetColorRgb)
-            val g = android.graphics.Color.green(targetColorRgb)
-            val b = android.graphics.Color.blue(targetColorRgb)
-            val theoryPalettes = ColourTheory.suggest(r, g, b)
+    // ------------------------------------------------------------------ white balance
 
-            Log.d("HuedViewModel", "Found ${palettes.size} combinations.")
-            _uiState.value = MatchState.ResultRetrieved(
-                matchedColor = closestColor,
-                targetColorRgb = targetColorRgb,
-                distance = matchConfidencePercentage,
-                combinations = palettes,
-                colorTheoryPalettes = theoryPalettes
+    /**
+     * Take [argb] — sampled from whatever the camera is pointed at — as a reading of a white or
+     * grey reference, and derive the correction from it.
+     */
+    fun calibrateWhiteBalance(argb: Int): CalibrationOutcome =
+        when (val result = WhiteBalance.calibrate(argb)) {
+            is WhiteBalance.Result.Calibrated -> {
+                whiteBalanceStore.set(result.calibration)
+                CalibrationOutcome.Success(result.calibration)
+            }
+            is WhiteBalance.Result.Rejected -> CalibrationOutcome.Failed(result.reason)
+        }
+
+    fun clearCalibration() = whiteBalanceStore.clear()
+
+    // ------------------------------------------------------------------ matching
+
+    private suspend fun match(
+        targetArgb: Int,
+        rawArgb: Int,
+        source: ColorSource,
+        sample: ColorSampler.Sample?,
+        calibration: WhiteBalance.Calibration?,
+    ) {
+        try {
+            val closest = repository.findClosest(ColorMath.rgbToLab(targetArgb))
+            if (closest == null) {
+                _uiState.value = MatchState.Error("The colour dictionary could not be loaded.")
+                return
+            }
+            savedState[KEY_TARGET] = targetArgb
+            savedState[KEY_RAW] = rawArgb
+            savedState[KEY_SOURCE] = source.name
+
+            _uiState.value = MatchState.Ready(
+                targetArgb = targetArgb,
+                rawArgb = rawArgb,
+                source = source,
+                match = closest,
+                palettes = repository.palettesContaining(closest.entry),
+                theory = ColourTheory.suggest(targetArgb),
+                sample = sample,
+                calibration = calibration,
             )
-        } else {
-            Log.e("HuedViewModel", "Fatal error: Closest color returned Null")
-            withContext(Dispatchers.Main) {
-                _uiState.value = MatchState.Error("Failed to find a matching color in the database.")
-            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Matching failed", e)
+            _uiState.value = MatchState.Error(e.message ?: "Something went wrong matching that colour.")
         }
     }
 
-    private fun extractDominantColor(bitmap: Bitmap): Int {
-        val width = bitmap.width
-        val height = bitmap.height
-        
-        // Define 40% center crop area
-        val cropWidth = (width * 0.4).toInt()
-        val cropHeight = (height * 0.4).toInt()
-        val startX = (width - cropWidth) / 2
-        val startY = (height - cropHeight) / 2
-        
-        // Configuration for histogram bucketing and sampling
-        val buckets = HashMap<String, MutableList<Int>>()
-        val labTemp = DoubleArray(3)
-        
-        // Sample in a grid to avoid processing every single pixel (performance)
-        val stepX = Math.max(1, cropWidth / 50)
-        val stepY = Math.max(1, cropHeight / 50)
-        
-        for (y in startY until (startY + cropHeight) step stepY) {
-            for (x in startX until (startX + cropWidth) step stepX) {
-                val pixelColor = bitmap.getPixel(x, y)
-                ColorUtils.colorToLAB(pixelColor, labTemp)
-                
-                // Bucket into ~10 unit chunks in LAB space (Lightness: 0-100, A/B: -128 to 127)
-                // This groups perceptually similar colors together
-                val lBucket = (labTemp[0] / 10.0).toInt()
-                val aBucket = (labTemp[1] / 10.0).toInt()
-                val bBucket = (labTemp[2] / 10.0).toInt()
-                
-                val bucketKey = "${lBucket}_${aBucket}_${bBucket}"
-                
-                buckets.getOrPut(bucketKey) { mutableListOf() }.add(pixelColor)
+    /**
+     * Rebuild the result after process death.
+     *
+     * Only the corrected target is saved, not the calibration: the correction is already baked
+     * into it, so the restored result is identical without needing the lighting measurement to
+     * survive too.
+     */
+    private fun restoreIfPossible() {
+        val target = savedState.get<Int>(KEY_TARGET) ?: return
+        val raw = savedState.get<Int>(KEY_RAW) ?: target
+        val source = savedState.get<String>(KEY_SOURCE)
+            ?.let { name -> ColorSource.entries.firstOrNull { it.name == name } }
+            ?: ColorSource.PICKER
+
+        _uiState.value = MatchState.Processing("Restoring…")
+        viewModelScope.launch {
+            match(target, raw, source, sample = null, calibration = null)
+        }
+    }
+
+    companion object {
+        private const val KEY_TARGET = "target_argb"
+        private const val KEY_RAW = "raw_argb"
+        private const val KEY_SOURCE = "color_source"
+
+        fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                HuedViewModel(
+                    repository = container.colorRepository,
+                    whiteBalanceStore = container.whiteBalanceStore,
+                    savedState = createSavedStateHandle(),
+                )
             }
         }
-        
-        // Find the bucket with the most pixels
-        val maxBucket = buckets.maxByOrNull { it.value.size }?.value ?: listOf(bitmap.getPixel(width/2, height/2))
-        
-        // Within the maximal perceptually-similar color bucket, find the single most mathematically frequent RGB pixel
-        // This avoids blending slightly varying fabric shades into a potentially muddied average 
-        val colorCounts = HashMap<Int, Int>()
-        for (color in maxBucket) {
-            colorCounts[color] = colorCounts.getOrDefault(color, 0) + 1
-        }
-        
-        // Return the exact most frequent pixel from the target bucket
-        val dominantRgb = colorCounts.maxByOrNull { it.value }?.key ?: maxBucket.first()
-        
-        Log.d("HuedViewModel", "LAB Histogram dominant RGB: $dominantRgb from bucket of size ${maxBucket.size}")
-        return dominantRgb
     }
 }
+
